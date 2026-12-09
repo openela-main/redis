@@ -1,0 +1,370 @@
+From a602b9b8b6927db4c41222125ea68fed6511b14b Mon Sep 17 00:00:00 2001
+From: Petr Khartskhaev <pkhartsk@redhat.com>
+Date: Tue, 24 Nov 2026 14:53:23 +0100
+Subject: [PATCH] Add tls-groups to control TLS named groups
+
+---
+ redis.conf                            |  5 +++
+ src/cli_common.c                      |  6 +++
+ src/cli_common.h                      | 10 +++++
+ src/config.c                          |  4 ++
+ src/redis-benchmark.c                 | 11 ++++-
+ src/redis-cli.c                       |  8 ++++
+ src/server.h                          |  1 +
+ src/tls.c                             | 13 ++++++
+ src/tls.h                             | 28 ++++++++++++
+ tests/integration/redis-benchmark.tcl | 18 ++++++++
+ tests/unit/introspection.tcl          |  1 +
+ tests/unit/tls.tcl                    | 62 +++++++++++++++++++++++++++
+ 12 files changed, 166 insertions(+), 1 deletion(-)
+ create mode 100644 src/tls.h
+
+diff --git a/redis.conf b/redis.conf
+index 97f077b0d..c29842a70 100644
+--- a/redis.conf
++++ b/redis.conf
+@@ -280,6 +280,11 @@ tcp-keepalive 300
+ #
+ # tls-ciphersuites TLS_CHACHA20_POLY1305_SHA256
+ 
++# Configure TLS group preferences. See the SSL_CTX_set1_groups_list(3ssl)
++# manpage for more information about the syntax of this string.
++#
++# tls-groups prime256v1
++
+ # When choosing a cipher, use the server's preference instead of the client
+ # preference. By default, the server follows the client's preference.
+ #
+diff --git a/src/cli_common.c b/src/cli_common.c
+index 421e7d34a..876626ed2 100644
+--- a/src/cli_common.c
++++ b/src/cli_common.c
+@@ -94,6 +94,12 @@ int cliSecureConnection(redisContext *c, cliSSLconfig config, const char **err)
+             *err = "Error while setting cypher suites";
+             goto error;
+         }
++#endif
++#if CLI_TLS_SUPPORTS_GROUPS
++        if (config.groups && !cliSslCtxSetGroupsList(ssl_ctx, config.groups)) {
++            *err = "Error while configuring TLS groups";
++            goto error;
++        }
+ #endif
+     }
+ 
+diff --git a/src/cli_common.h b/src/cli_common.h
+index cffdee61d..901055021 100644
+--- a/src/cli_common.h
++++ b/src/cli_common.h
+@@ -2,8 +2,16 @@
+ #define __CLICOMMON_H
+ 
+ #include <hiredis.h>
++#include "tls.h"
+ #include <sdscompat.h> /* Use hiredis' sds compat header that maps sds calls to their hi_ variants */
+ 
++#if REDIS_TLS_SUPPORTS_GROUPS
++#define CLI_TLS_SUPPORTS_GROUPS 1
++#define cliSslCtxSetGroupsList(ctx, list) redisTlsCtxSetGroupsList((ctx), (list))
++#else
++#define CLI_TLS_SUPPORTS_GROUPS 0
++#endif
++
+ typedef struct cliSSLconfig {
+     /* Requested SNI, or NULL */
+     char *sni;
+@@ -21,6 +29,8 @@ typedef struct cliSSLconfig {
+     char* ciphers;
+     /* Preferred ciphersuites list, or NULL (applies only to TLSv1.3) */
+     char* ciphersuites;
++    /* Preferred TLS named groups list, or NULL */
++    char *groups;
+ } cliSSLconfig;
+ 
+ 
+diff --git a/src/config.c b/src/config.c
+index 750daf7eb..ca051fb91 100644
+--- a/src/config.c
++++ b/src/config.c
+@@ -31,6 +31,7 @@
+ #include "server.h"
+ #include "cluster.h"
+ #include "connection.h"
++#include "tls.h"
+ #include "bio.h"
+ 
+ #include <fcntl.h>
+@@ -3272,6 +3273,9 @@ standardConfig static_configs[] = {
+     createStringConfig("tls-protocols", NULL, MODIFIABLE_CONFIG, EMPTY_STRING_IS_NULL, server.tls_ctx_config.protocols, NULL, NULL, applyTlsCfg),
+     createStringConfig("tls-ciphers", NULL, MODIFIABLE_CONFIG, EMPTY_STRING_IS_NULL, server.tls_ctx_config.ciphers, NULL, NULL, applyTlsCfg),
+     createStringConfig("tls-ciphersuites", NULL, MODIFIABLE_CONFIG, EMPTY_STRING_IS_NULL, server.tls_ctx_config.ciphersuites, NULL, NULL, applyTlsCfg),
++#if REDIS_TLS_SUPPORTS_GROUPS
++    createStringConfig("tls-groups", NULL, MODIFIABLE_CONFIG, EMPTY_STRING_IS_NULL, server.tls_ctx_config.groups, NULL, NULL, applyTlsCfg),
++#endif
+ 
+     /* Special configs */
+     createSpecialConfig("dir", NULL, MODIFIABLE_CONFIG | PROTECTED_CONFIG | DENY_LOADING_CONFIG, setConfigDirOption, getConfigDirOption, rewriteConfigDirOption, NULL),
+diff --git a/src/redis-benchmark.c b/src/redis-benchmark.c
+index 1ee562f20..31aa300c9 100644
+--- a/src/redis-benchmark.c
++++ b/src/redis-benchmark.c
+@@ -1565,7 +1565,12 @@ int parseOptions(int argc, char **argv) {
+             if (lastarg) goto invalid;
+             config.sslconfig.ciphersuites = strdup(argv[++i]);
+         #endif
+-        #endif
++#if CLI_TLS_SUPPORTS_GROUPS
++        } else if (!strcmp(argv[i], "--tls-groups")) {
++            if (lastarg) goto invalid;
++            config.sslconfig.groups = strdup(argv[++i]);
++#endif
++#endif
+         } else {
+             /* Assume the user meant to provide an option when the arg starts
+              * with a dash. We're done otherwise and should use the remainder
+@@ -1601,6 +1606,10 @@ usage:
+ "                    See the ciphers(1ssl) manpage for more information about the syntax of this string,\n"
+ "                    and specifically for TLSv1.3 ciphersuites.\n"
+ #endif
++#if CLI_TLS_SUPPORTS_GROUPS
++" --tls-groups <list> Sets the list of preferred TLS groups\n"
++"                    in order of preference from highest to lowest separated by colon (\":\").\n"
++#endif
+ #endif
+ "";
+ 
+diff --git a/src/redis-cli.c b/src/redis-cli.c
+index b5c273686..1104f80fc 100644
+--- a/src/redis-cli.c
++++ b/src/redis-cli.c
+@@ -2896,6 +2896,10 @@ static int parseOptions(int argc, char **argv) {
+         } else if (!strcmp(argv[i],"--tls-ciphersuites") && !lastarg) {
+             config.sslconfig.ciphersuites = argv[++i];
+         #endif
++        #if CLI_TLS_SUPPORTS_GROUPS
++        } else if (!strcmp(argv[i], "--tls-groups") && !lastarg) {
++            config.sslconfig.groups = argv[++i];
++        #endif
+ #endif
+         } else if (!strcmp(argv[i],"-v") || !strcmp(argv[i], "--version")) {
+             sds version = cliVersion();
+@@ -3009,6 +3013,10 @@ static void usage(int err) {
+ "                     See the ciphers(1ssl) manpage for more information about the syntax of this string,\n"
+ "                     and specifically for TLSv1.3 ciphersuites.\n"
+ #endif
++#if CLI_TLS_SUPPORTS_GROUPS
++"  --tls-groups <list> Sets the list of preferred TLS groups\n"
++"                     in order of preference from highest to lowest separated by colon (\":\").\n"
++#endif
+ #endif
+ "";
+ 
+diff --git a/src/server.h b/src/server.h
+index aa60ffc85..0f3a0a0c9 100644
+--- a/src/server.h
++++ b/src/server.h
+@@ -1476,6 +1476,7 @@ typedef struct redisTLSContextConfig {
+     char *protocols;
+     char *ciphers;
+     char *ciphersuites;
++    char *groups;
+     int prefer_server_ciphers;
+     int session_caching;
+     int session_cache_size;
+diff --git a/src/tls.c b/src/tls.c
+index d16a66228..8594c1713 100644
+--- a/src/tls.c
++++ b/src/tls.c
+@@ -30,6 +30,7 @@
+ #define REDISMODULE_CORE_MODULE /* A module that's part of the redis core, uses server.h too. */
+ 
+ #include "server.h"
++#include "tls.h"
+ #include "connhelpers.h"
+ #include "adlist.h"
+ 
+@@ -272,6 +273,18 @@ static SSL_CTX *createSSLContext(redisTLSContextConfig *ctx_config, int protocol
+     }
+ #endif
+ 
++    if (ctx_config->groups) {
++#if REDIS_TLS_SUPPORTS_GROUPS
++        if (!redisTlsCtxSetGroupsList(ctx, ctx_config->groups)) {
++            serverLog(LL_WARNING, "Failed to configure TLS groups: %s", ctx_config->groups);
++            goto error;
++        }
++#else
++        serverLog(LL_WARNING, "Failed to configure TLS groups: not supported by this build");
++        goto error;
++#endif
++    }
++
+     return ctx;
+ 
+ error:
+diff --git a/src/tls.h b/src/tls.h
+new file mode 100644
+index 000000000..ef4d8b687
+--- /dev/null
++++ b/src/tls.h
+@@ -0,0 +1,28 @@
++/*
++* Copyright (c) Valkey Contributors
++ * All rights reserved.
++ * SPDX-License-Identifier: BSD-3-Clause
++ */
++
++#ifndef REDIS_TLS_H
++#define REDIS_TLS_H
++
++#if defined(USE_OPENSSL)
++#include <openssl/ssl.h>
++
++#if defined(TLS_NO_GROUPS)
++#define REDIS_TLS_SUPPORTS_GROUPS 0
++#elif defined(SSL_CTX_set1_groups_list)
++#define REDIS_TLS_SUPPORTS_GROUPS 1
++#define redisTlsCtxSetGroupsList(ctx, list) SSL_CTX_set1_groups_list((ctx), (list))
++#elif defined(SSL_CTX_set1_curves_list)
++#define REDIS_TLS_SUPPORTS_GROUPS 1
++#define redisTlsCtxSetGroupsList(ctx, list) SSL_CTX_set1_curves_list((ctx), (list))
++#else
++#define REDIS_TLS_SUPPORTS_GROUPS 0
++#endif
++#else
++#define REDIS_TLS_SUPPORTS_GROUPS 0
++#endif
++
++#endif //REDIS_TLS_H
+diff --git a/tests/integration/redis-benchmark.tcl b/tests/integration/redis-benchmark.tcl
+index 8035632c7..b0aec52e6 100644
+--- a/tests/integration/redis-benchmark.tcl
++++ b/tests/integration/redis-benchmark.tcl
+@@ -128,6 +128,11 @@ start_server {tags {"benchmark network external:skip logreqres:skip"}} {
+ 
+         # tls specific tests
+         if {$::tls} {
++            set tls_groups_supported 0
++            if {![catch {exec redis-benchmark --help} help]} {
++                set tls_groups_supported [string match "*--tls-groups*" $help]
++            }
++
+             test {benchmark: specific tls-ciphers} {
+                 set cmd [redisbenchmark $master_host $master_port "-r 50 -t set -n 1000 --tls-ciphers \"DEFAULT:-AES128-SHA256\""]
+                 common_bench_setup $cmd
+@@ -136,6 +141,19 @@ start_server {tags {"benchmark network external:skip logreqres:skip"}} {
+                 assert_match  {} [cmdstat get]
+             }
+ 
++            test {benchmark: specific tls-groups} {
++                if {!$tls_groups_supported} {
++                    skip "TLS named groups are not supported by this build"
++                }
++                r flushall
++                r config resetstat
++                set cmd [redisbenchmark $master_host $master_port "-r 50 -t set -n 1000 --tls-groups prime256v1"]
++                common_bench_setup $cmd
++                assert_match  {*calls=1000,*} [cmdstat set]
++                # assert one of the non benchmarked commands is not present
++                assert_match  {} [cmdstat get]
++            }
++
+             test {benchmark: tls connecting using URI with authentication set,get} {
+                 r config set masterauth pass
+                 set cmd [redisbenchmarkuriuserpass $master_host $master_port "default" pass "-c 5 -n 10 -t set,get"]
+diff --git a/tests/unit/introspection.tcl b/tests/unit/introspection.tcl
+index 8132ee197..edd0d366e 100644
+--- a/tests/unit/introspection.tcl
++++ b/tests/unit/introspection.tcl
+@@ -415,6 +415,7 @@ start_server {tags {"introspection"}} {
+                 tls-protocols
+                 tls-ciphers
+                 tls-ciphersuites
++                tls-groups
+                 tls-port
+             }
+         }
+diff --git a/tests/unit/tls.tcl b/tests/unit/tls.tcl
+index 29fe39fbf..79bee2ddf 100644
+--- a/tests/unit/tls.tcl
++++ b/tests/unit/tls.tcl
+@@ -1,7 +1,24 @@
++source tests/support/cli.tcl
++
+ start_server {tags {"tls"}} {
+     if {$::tls} {
+         package require tls
+ 
++        set ::tls_groups 0
++        if {![catch {exec redis-cli --help} help]} {
++            set ::tls_groups [string match "*--tls-groups*" $help]
++        }
++
++        if {$::tls_groups} {
++            proc tls_redis_cli {host port groups} {
++                set cmd [rediscli $host $port [list \
++                    --tls-ciphers ECDHE-RSA-AES128-GCM-SHA256 \
++                    --tls-groups $groups \
++                    PING]]
++                string trim [exec {*}$cmd 2>@1]
++            }
++        }
++
+         test {TLS: Not accepting non-TLS connections on a TLS port} {
+             set s [redis [srv 0 host] [srv 0 port]]
+             catch {$s PING} e
+@@ -94,6 +111,51 @@ start_server {tags {"tls"}} {
+             r CONFIG SET tls-ciphers "DEFAULT"
+         }
+ 
++        test {TLS: Verify tls-groups validates group names} {
++            if {!$::tls_groups} {
++                skip "TLS named groups are not supported by this build"
++            }
++            assert_equal {OK} [r CONFIG SET tls-groups "prime256v1"]
++
++            catch {r CONFIG SET tls-groups "invalid-group"} e
++            assert_match {*Unable to update TLS configuration*} $e
++
++            r CONFIG SET tls-groups ""
++        }
++
++        test {TLS: Verify tls-groups with a common group} {
++            if {!$::tls_groups} {
++                skip "TLS named groups are not supported by this build"
++            }
++            set ecdhe_ciphers ECDHE-RSA-AES128-GCM-SHA256
++            r CONFIG SET tls-protocols TLSv1.2
++            r CONFIG SET tls-ciphers $ecdhe_ciphers
++            r CONFIG SET tls-groups prime256v1
++
++            assert_equal {PONG} [tls_redis_cli [srv 0 host] [srv 0 port] prime256v1]
++
++            r CONFIG SET tls-groups ""
++            r CONFIG SET tls-protocols ""
++            r CONFIG SET tls-ciphers DEFAULT
++        }
++
++        test {TLS: Verify tls-groups with disjoint groups} {
++            if {!$::tls_groups} {
++                skip "TLS named groups are not supported by this build"
++            }
++            set ecdhe_ciphers ECDHE-RSA-AES128-GCM-SHA256
++            r CONFIG SET tls-protocols TLSv1.2
++            r CONFIG SET tls-ciphers $ecdhe_ciphers
++            r CONFIG SET tls-groups prime256v1
++
++            assert_equal 1 [catch {tls_redis_cli [srv 0 host] [srv 0 port] secp384r1} e]
++            assert_no_match {*PONG*} $e
++
++            r CONFIG SET tls-groups ""
++            r CONFIG SET tls-protocols ""
++            r CONFIG SET tls-ciphers DEFAULT
++        }
++
+         test {TLS: Verify tls-cert-file is also used as a client cert if none specified} {
+             set master [srv 0 client]
+             set master_host [srv 0 host]
+-- 
+2.56.1
+

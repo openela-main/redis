@@ -23,7 +23,7 @@
 %global macrosdir %(d=%{_rpmconfigdir}/macros.d; [ -d $d ] || d=%{_sysconfdir}/rpm; echo $d)
 
 Name:              redis
-Version:           7.2.16
+Version:           7.2.17
 Release:           1%{?dist}
 Summary:           A persistent key-value database
 # redis, hiredis: BSD-3-Clause
@@ -52,8 +52,12 @@ Source12:          %{name}.tmpfiles
 # Update configuration for Fedora
 # https://github.com/redis/redis/pull/3491 - man pages
 Patch0001:         0001-1st-man-pageis-for-redis-cli-redis-benchmark-redis-c.patch
-# Backport of https://github.com/redis/redis/pull/15263
+# https://github.com/valkey-io/valkey/commit/1c31d12ca04200551ea5c7aa766ddebd03028560
 Patch0002:         0002-cve-2026-72568.patch
+# https://github.com/valkey-io/valkey/commit/1c440d389fad345875a6f9e702f98a6d1a280a4b
+Patch0003:         0003-CVE-2026-130822.patch
+# backport of https://github.com/valkey-io/valkey/pull/4502
+Patch0004:         0004-backport-tls-groups.patch
 
 BuildRequires: make
 BuildRequires:     gcc
@@ -143,6 +147,8 @@ administration and development.
 mv ../%{name}-doc-%{doc_commit} doc
 %patch -P0001 -p1
 %patch -P0002 -p1
+%patch -P0003 -p1
+%patch -P0004 -p1
 
 mv deps/lua/COPYRIGHT             COPYRIGHT-lua
 mv deps/jemalloc/COPYING          COPYING-jemalloc
@@ -317,6 +323,10 @@ fi
 
 
 %changelog
+* Tue Nov 24 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 7.2.17-1
+- rebase to 7.2.17 for CVE-2026-136156 and backport CVE-2026-130822
+- Add tls-groups option to control TLS named groups
+
 * Fri Aug 21 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 7.2.16-1
 - rebase to 7.2.16 for CVE-2026-66373 and backport CVE-2026-72568
 
