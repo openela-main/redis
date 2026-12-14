@@ -20,7 +20,7 @@
 
 Name:              redis
 Version:           6.2.24
-Release:           1%{?dist}
+Release:           2%{?dist}
 Summary:           A persistent key-value database
 # redis, jemalloc, linenoise, lzf, hiredis are BSD
 # lua is MIT
@@ -46,10 +46,10 @@ Source10:          https://github.com/antirez/%{name}-doc/archive/%{doc_commit}/
 # Update configuration for Fedora
 # https://github.com/antirez/redis/pull/3491 - man pages
 Patch0001:         0001-1st-man-pageis-for-redis-cli-redis-benchmark-redis-c.patch
+# backport from https://github.com/valkey-io/valkey/commit/b5338882d16feded3ba801d625b86199942b057b
+Patch0002:         0002-CVE-2026-136156.patch
 # revert BC break
 Patch0003:         redis-config.patch
-
-# Security patches
 
 BuildRequires:     gcc
 %if %{with tests}
@@ -132,6 +132,7 @@ administration and development.
 %setup -q
 mv ../%{name}-doc-%{doc_commit} doc
 %patch -P0001 -p1
+%patch -P0002 -p1
 %patch -P0003 -p1 -b .rev
 
 mv deps/lua/COPYRIGHT    COPYRIGHT-lua
@@ -290,6 +291,9 @@ exit 0
 
 
 %changelog
+* Mon Nov 30 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 6.2.24-2
+- backport CVE-2026-136156
+
 * Fri Aug 21 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 6.2.24-1
 - rebase to 6.2.24 for CVE-2026-66373
 
