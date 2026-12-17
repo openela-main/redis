@@ -20,7 +20,7 @@
 
 Name:              redis
 Version:           6.2.24
-Release:           2%{?dist}
+Release:           3%{?dist}
 Summary:           A persistent key-value database
 # redis, jemalloc, linenoise, lzf, hiredis are BSD
 # lua is MIT
@@ -48,8 +48,19 @@ Source10:          https://github.com/antirez/%{name}-doc/archive/%{doc_commit}/
 Patch0001:         0001-1st-man-pageis-for-redis-cli-redis-benchmark-redis-c.patch
 # backport from https://github.com/valkey-io/valkey/commit/b5338882d16feded3ba801d625b86199942b057b
 Patch0002:         0002-CVE-2026-136156.patch
+# https://github.com/valkey-io/valkey/commit/e919f81c660c978452038fee9dbe7c1dc2bb5cd7
+# https://github.com/valkey-io/valkey/commit/41e2cd03172e50324561c7a97839b092295081f7
+Patch0003:         0003-CVE-2026-125939.patch
+# https://github.com/valkey-io/valkey/commit/6075f5066334055dde1bd299d5f4954ad3de86ea
+# https://github.com/valkey-io/valkey/commit/111254f7b05399af4408b0377f4f41c4bc2e531e
+Patch0004:         0004-CVE-2026-125944.patch
+# https://github.com/valkey-io/valkey/commit/25e6d4d4597d6ca06503d5fa76af0e4e1b57302e
+# https://github.com/valkey-io/valkey/commit/7568bc7102624bfc19fb4fe9b329de38ae6fd016
+# https://github.com/valkey-io/valkey/commit/7ba349a266b59e6aad19b6121602c83b68d22177
+# https://github.com/valkey-io/valkey/commit/5230b98342aeba73ac81c5508c2bedeaacdfd515
+Patch0005:         0005-CVE-2026-125945.patch
 # revert BC break
-Patch0003:         redis-config.patch
+Patch0006:         redis-config.patch
 
 BuildRequires:     gcc
 %if %{with tests}
@@ -133,7 +144,10 @@ administration and development.
 mv ../%{name}-doc-%{doc_commit} doc
 %patch -P0001 -p1
 %patch -P0002 -p1
-%patch -P0003 -p1 -b .rev
+%patch -P0003 -p1
+%patch -P0004 -p1
+%patch -P0005 -p1
+%patch -P0006 -p1 -b .rev
 
 mv deps/lua/COPYRIGHT    COPYRIGHT-lua
 mv deps/jemalloc/COPYING COPYING-jemalloc
@@ -291,6 +305,9 @@ exit 0
 
 
 %changelog
+* Thu Dec 10 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 6.2.24-3
+- backport fixes for CVE-2026-125939, CVE-2026-125944, CVE-2026-125945
+
 * Mon Nov 30 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 6.2.24-2
 - backport CVE-2026-136156
 
