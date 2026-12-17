@@ -24,7 +24,7 @@
 
 Name:              redis
 Version:           7.2.17
-Release:           1%{?dist}
+Release:           2%{?dist}
 Summary:           A persistent key-value database
 # redis, hiredis: BSD-3-Clause
 # hdrhistogram, jemalloc, lzf, linenoise: BSD-2-Clause
@@ -58,6 +58,15 @@ Patch0002:         0002-cve-2026-72568.patch
 Patch0003:         0003-CVE-2026-130822.patch
 # backport of https://github.com/valkey-io/valkey/pull/4502
 Patch0004:         0004-backport-tls-groups.patch
+# https://github.com/valkey-io/valkey/commit/e919f81c660c978452038fee9dbe7c1dc2bb5cd7
+# https://github.com/valkey-io/valkey/commit/41e2cd03172e50324561c7a97839b092295081f7
+Patch0005:         0005-CVE-2026-125939.patch
+# https://github.com/valkey-io/valkey/commit/111254f7b05399af4408b0377f4f41c4bc2e531e
+Patch0006:         0006-CVE-2026-125944.patch
+# https://github.com/valkey-io/valkey/commit/7ba349a266b59e6aad19b6121602c83b68d22177
+# https://github.com/valkey-io/valkey/commit/7568bc7102624bfc19fb4fe9b329de38ae6fd016
+# https://github.com/valkey-io/valkey/commit/5230b98342aeba73ac81c5508c2bedeaacdfd515
+Patch0007:         0007-CVE-2026-125945.patch
 
 BuildRequires: make
 BuildRequires:     gcc
@@ -149,6 +158,9 @@ mv ../%{name}-doc-%{doc_commit} doc
 %patch -P0002 -p1
 %patch -P0003 -p1
 %patch -P0004 -p1
+%patch -P0005 -p1
+%patch -P0006 -p1
+%patch -P0007 -p1
 
 mv deps/lua/COPYRIGHT             COPYRIGHT-lua
 mv deps/jemalloc/COPYING          COPYING-jemalloc
@@ -323,6 +335,9 @@ fi
 
 
 %changelog
+* Thu Dec 10 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 7.2.17-2
+- backport fixes for CVE-2026-125939, CVE-2026-125944, CVE-2026-125945
+
 * Tue Nov 24 2026 Petr Khartskhaev <pkhartsk@redhat.com> - 7.2.17-1
 - rebase to 7.2.17 for CVE-2026-136156 and backport CVE-2026-130822
 - Add tls-groups option to control TLS named groups
